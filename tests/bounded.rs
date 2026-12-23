@@ -272,6 +272,42 @@ fn drops() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+fn close_during_force_push() {
+    const RUNS: usize = if cfg!(miri) { 20 } else { 2_000 };
+
+    for i in 0..RUNS {
+        let q = ConcurrentQueue::bounded(2);
+        q.push(0).unwrap();
+        q.push(0).unwrap();
+        let stop = AtomicUsize::new(0);
+
+        Parallel::new()
+            .add(|| {
+                while stop.load(Ordering::SeqCst) == 0 && q.force_push(0).is_ok() {
+                    std::hint::spin_loop();
+                }
+            })
+            .add(|| {
+                // Vary the moment of closing.
+                for _ in 0..i % 200 {
+                    std::hint::spin_loop();
+                }
+                assert!(q.close());
+                stop.store(1, Ordering::SeqCst);
+            })
+            .run();
+
+        // The other thread may have been halfway through `force_push` when the queue was closed.
+        assert!(q.is_closed());
+        assert_eq!(q.len(), 2);
+        assert_eq!(q.pop(), Ok(0));
+        assert_eq!(q.pop(), Ok(0));
+        assert_eq!(q.pop(), Err(PopError::Closed));
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
 fn linearizable() {
     const COUNT: usize = if cfg!(miri) { 500 } else { 25_000 };
     const THREADS: usize = 4;
