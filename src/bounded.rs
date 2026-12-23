@@ -109,7 +109,11 @@ impl<T> Bounded<T> {
                 .is_ok()
             {
                 // Move the tail.
-                self.tail.store(new_tail, Ordering::SeqCst);
+                //
+                // No other push can move the tail now, but `close` can set the mark bit at any
+                // time. Add the difference instead of storing `new_tail`, so that the bit is kept.
+                self.tail
+                    .fetch_add(new_tail.wrapping_sub(tail), Ordering::SeqCst);
 
                 // Swap out the old value.
                 // SAFETY: We know this is initialized, since it's covered by the current queue.
